@@ -1,0 +1,218 @@
+% Midterm progress report: IEEE Conference Template (IEEEtran, conference mode).
+% Paste into Overleaf's "IEEE Conference Template" project, replacing conference_101719.tex.
+% Margins, font sizes, column widths and line spacing are left exactly as the template sets them.
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{url}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{thisdogdoesnotexist.com: Midterm Progress Report}
+
+% TODO: confirm full names
+\author{\IEEEauthorblockN{1\textsuperscript{st} Griffin Kuchar}
+\IEEEauthorblockA{\textit{Computer Science} \\
+\textit{Texas Christian University}\\
+Fort Worth, United States \\
+griffin.kuchar@tcu.edu}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Adam Shirk}
+\IEEEauthorblockA{\textit{Data Science} \\
+\textit{Texas Christian University}\\
+Fort Worth, United States \\
+adam.john.shirk@tcu.edu}
+\and
+\IEEEauthorblockN{3\textsuperscript{rd} Alfonso Rodriguez}
+\IEEEauthorblockA{\textit{Computer Science} \\
+\textit{Texas Christian University}\\
+Fort Worth, United States \\
+alfonso.tomax@tcu.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+We are building a generator of realistic $64\times64$ RGB dog images and comparing a Variational Autoencoder (VAE) baseline against a Generative Adversarial Network (GAN), with both scored by the Fr\'echet Inception Distance (FID). The 76,287-image dataset is built, the VAE is trained, and a shared evaluation protocol is fixed. After 25 epochs on the train split, the VAE reaches an FID of 194.88 against train+val and 204.22 against the held-out test split.
+\end{abstract}
+
+\section{Problem Statement}
+The goal is unchanged from the proposal. We generate realistic $64\times64$ RGB images of dogs, compare a VAE baseline \cite{b1} against a GAN \cite{b2} using FID \cite{b3}, and serve samples through a web UI. Dogs are harder than faces because pose, framing and breed vary far more. The main change is that the evaluation protocol is now fixed in detail (Table~\ref{tab:changes}).
+
+\begin{table}[htbp]
+\caption{Changes from the Approved Proposal}
+\label{tab:changes}
+\centering
+\begin{tabular}{|p{0.17\columnwidth}|p{0.29\columnwidth}|p{0.42\columnwidth}|}
+\hline
+\textbf{Area} & \textbf{Proposal} & \textbf{Now} \\
+\hline
+Dataset & 77,063 images & 76,287 after removing grayscale, too-small, unannotated and duplicate images \\
+\hline
+FID reference & Generated set vs.\ training set & Per epoch: 5,000 samples vs.\ val. Final: 10,000 samples vs.\ train+val and vs.\ test \\
+\hline
+Training & 100--200 epochs & 25 epochs per model for the midterm, the same budget for both models \\
+\hline
+\end{tabular}
+\end{table}
+
+\section{Dataset}
+After cleaning, 76,287 images remain from three public datasets. They are split 95/2.5/2.5 into train, validation and test (Table~\ref{tab:data}).
+
+\begin{table}[htbp]
+\caption{Dataset Statistics by Source and Split}
+\label{tab:data}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|r|r|r|r|r|}
+\hline
+\textbf{Source} & \textbf{Found} & \textbf{Train} & \textbf{Val} & \textbf{Test} & \textbf{Used} \\
+\hline
+THU-Dogs (low res.) & 70,432 & 66,221 & 1,755 & 1,749 & 69,725 \\
+Oxford-IIIT Pet (dogs) & 4,990 & 4,707 & 110 & 114 & 4,931 \\
+Mendeley & 1,657 & 1,545 & 42 & 44 & 1,631 \\
+\hline
+\textbf{Total} & \textbf{77,079} & \textbf{72,473} & \textbf{1,907} & \textbf{1,907} & \textbf{76,287} \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Preprocessing}
+\begin{enumerate}
+\item \textit{Crop:} each image is cropped to a square around the dog with 10\% padding. THU-Dogs uses the largest annotated box (the body box). Oxford uses the bounding box of the pet pixels in its trimap. Mendeley has no annotations, so it uses a centred square crop.
+\item \textit{Resize:} to $64\times64$ with Lanczos resampling.
+\item \textit{Filter:} 315 images are removed: 300 grayscale images (mean channel difference under 2), 11 crops smaller than 48\,px, and 4 THU-Dogs images with no annotation file.
+\item \textit{Deduplicate:} an $8\times8$ average hash removes 477 images with an identical hash.
+\item \textit{Store:} one uint8 array ($76{,}287\times64\times64\times3$, 937\,MB) plus a metadata CSV with each image's source, path and split. Each batch is scaled to $[-1,1]$ on the GPU during training.
+\end{enumerate}
+
+\subsection{Split Strategy and Leakage Checks}
+After deduplication, the images are randomly permuted (seed 42): 2.5\% go to validation, 2.5\% to test, and the rest to train. The split is not stratified, but source proportions match closely. For example, THU-Dogs makes up 91.4\% of train, 92.0\% of val and 91.7\% of test.
+\begin{itemize}
+\item Deduplication runs before splitting, so no identical or near-identical image appears in two splits.
+\item Models train on the train split only. Validation is used only for the per-epoch FID and validation loss. Test is used once, for the final FID.
+\item \textit{Limitation:} the hash only catches near-identical copies. Different photos of the same dog can still land in different splits.
+\item The train+val FID reference contains training images, so it measures fit to the training distribution. The test FID is the held-out score.
+\end{itemize}
+
+\section{Models}
+
+\subsection{Baseline: Convolutional VAE}
+The VAE has 2.96\,M parameters: 1.74\,M in the encoder and 1.22\,M in the decoder. A 128-dimensional latent code connects the two halves (Table~\ref{tab:vae}). After training, the decoder alone is the generator: it maps $z\sim\mathcal{N}(0,I)$ to an image.
+
+\begin{table}[htbp]
+\caption{VAE Architecture}
+\label{tab:vae}
+\centering
+\begin{tabular}{|p{0.15\columnwidth}|p{0.50\columnwidth}|p{0.21\columnwidth}|}
+\hline
+\textbf{Stage} & \textbf{Layers} & \textbf{Output} \\
+\hline
+Encoder & $4\times$[Conv $4\times4$, stride 2, BatchNorm, LeakyReLU 0.2], channels $32\rightarrow64\rightarrow128\rightarrow256$ & $256\times4\times4$ \\
+\hline
+Latent & Flatten, then two Linear($4096\rightarrow128$) heads for $\mu$ and $\log\sigma^2$; $z=\mu+\sigma\epsilon$, $\epsilon\sim\mathcal{N}(0,I)$ & 128 \\
+\hline
+Decoder & Linear($128\rightarrow4096$), reshape, $3\times$[ConvTranspose $4\times4$, stride 2, BatchNorm, ReLU], channels $128\rightarrow64\rightarrow32$ & $32\times32\times32$ \\
+\hline
+Output & ConvTranspose $4\times4$, stride 2, Tanh (no BatchNorm) & $3\times64\times64$ \\
+\hline
+\end{tabular}
+\end{table}
+
+The loss per image is the summed squared reconstruction error plus a $\beta$-weighted KL term, averaged over the batch:
+\begin{equation}
+\mathcal{L}=\sum_{\text{pixels}}(\hat{x}-x)^2-\frac{\beta}{2}\sum_{j=1}^{128}\left(1+\log\sigma_j^2-\mu_j^2-\sigma_j^2\right).\label{eq:loss}
+\end{equation}
+Both terms are summed, not averaged. Averaging the pixel term while summing the KL term makes the KL term about 12,000 times too strong, and the model then collapses to one blurry average image. Table~\ref{tab:train} lists the training settings. Before the full run, the model overfit a single batch of 64 images: over 400 steps, reconstruction error fell from 6,299 to 174 per image, which confirmed the architecture and loss were wired correctly.
+
+\begin{table}[htbp]
+\caption{VAE Training Settings}
+\label{tab:train}
+\centering
+\begin{tabular}{|p{0.25\columnwidth}|p{0.63\columnwidth}|}
+\hline
+\textbf{Setting} & \textbf{Value} \\
+\hline
+Data & Train split only (72,473 images), random horizontal flip \\
+\hline
+Optimizer & Adam, learning rate $10^{-3}$ \\
+\hline
+Batch size & 128 (566 steps per epoch) \\
+\hline
+Epochs & 25 \\
+\hline
+KL weight & Linear warm-up $\beta=\min(1,(e+1)/5)$, so $\beta=1$ from epoch 4 \\
+\hline
+Hardware & Google Colab, NVIDIA T4 GPU \\
+\hline
+Checkpoints & Saved to Google Drive every epoch, with automatic resume \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Proposed Model: DCGAN}
+% TODO (GAN team): confirm or replace this paragraph.
+Following DCGAN \cite{b4}, the generator maps 100-d noise through ConvTranspose layers with $512\rightarrow256\rightarrow128\rightarrow64$ channels to a $3\times64\times64$ Tanh output. The discriminator mirrors it with Conv layers of $64\rightarrow128\rightarrow256\rightarrow512$ channels and outputs one logit. Training uses BCE-with-logits loss, Adam (learning rate $2\times10^{-4}$, $\beta_1=0.5$), weights initialized from $\mathcal{N}(0,0.02)$, batch size 128 and 25 epochs on the train split.
+
+\section{Experiment: 25-Epoch Training with FID}
+\textit{Metric:} FID \cite{b3}, computed with pytorch-fid on 2048-d Inception-v3 pool3 features. Lower is better. Generated images are rounded to uint8 before scoring, so each score matches the saved images. \textit{During training,} 5,000 samples are scored against the validation split (1,907 images) after every epoch (Fig.~\ref{fig:fid}). \textit{At the end,} one seeded set of 10,000 samples is scored against train+val (74,380 images) and against test (1,907 images), and saved to Google Drive as PNGs. Both models use this protocol. Table~\ref{tab:results} gives the final FIDs.
+
+\begin{table}[htbp]
+\caption{Final FID (10,000 Samples, Lower Is Better)}
+\label{tab:results}
+\centering
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Model} & \textbf{Epochs} & \textbf{vs.\ Train+Val} & \textbf{vs.\ Test} \\
+\hline
+VAE (baseline) & 25 & 194.88 & 204.22 \\
+DCGAN (proposed) & 25 & -- & -- \\ % TODO (GAN team)
+\hline
+\end{tabular}
+\end{table}
+
+% TODO: upload results/vae/fid_vs_epoch.png to Overleaf, then replace the \fbox line with:
+% \includegraphics[width=\columnwidth]{fid_vs_epoch.png}
+\begin{figure}[htbp]
+\centerline{\fbox{\parbox[c][1.6in][c]{0.9\columnwidth}{\centering FID vs.\ epoch plot goes here}}}
+\caption{VAE FID against the validation split (5,000 samples per epoch), epochs 0--24.}
+\label{fig:fid}
+\end{figure}
+
+An FID near 195 is high in absolute terms. It is typical for a plain VAE on varied data: the summed-MSE loss averages over plausible images and blurs fur and edges, which Inception features penalize. This is the stable but blurry baseline the proposal predicted. The test FID is higher partly because the test set is small: 1,907 images is fewer than the 2,048 feature dimensions, which biases FID upward. Models should therefore be compared only against the same reference set.
+
+\section{Difficulties, Limitations and Plan}
+The data pipeline, the VAE and the evaluation protocol are finished. What remains is the GAN results, longer training and the web UI.
+
+\textit{Difficulties.} Converting the whole dataset to float32 needed over 10\,GB at peak and crashed Colab's 12.7\,GB session, so the data stays uint8 (under 1\,GB) and each batch is converted on the GPU. Colab disconnects are handled by per-epoch checkpoints with automatic resume. The 5,000-sample FID takes about as long as each epoch's training, so reference statistics are cached once. Small protocol differences between the two notebooks, such as rounding vs.\ truncating pixel values, shift FID, so both share the same sample counts, references, rounding and seeding.
+
+\textit{Limitations.} VAE samples are blurry, so its FID is high. The validation and test sets have fewer images than Inception has feature dimensions, so FID against them is noisy and biased upward. The per-epoch FID uses fresh random samples, so its curve fluctuates by a few points. Deduplication cannot detect different photos of the same dog.
+
+\textit{Remaining plan.}
+\begin{enumerate}
+\item Finish the 25-epoch GAN run under the same protocol.
+\item Compare both models on the same reference sets, with both FID curves in one figure.
+\item Extend training toward 100--200 epochs from Drive checkpoints.
+\item Try VAE variants: $\beta<1$, and latent size 64 vs.\ 256.
+\item Build the web UI that serves one generated dog per visit.
+\item Write the final report with the full comparison.
+\end{enumerate}
+
+\section{Code}
+The code is at \url{https://github.com/Alfonsotomax/Adfonfin}. \texttt{data/setup\_data.ipynb} builds the dataset. \texttt{notebook/AVE\_training.ipynb} trains the VAE and computes all FIDs. \texttt{notebook/train\_gan.ipynb} trains the DCGAN.
+
+\begin{thebibliography}{00}
+\bibitem{b1} D. P. Kingma and M. Welling, ``Auto-encoding variational Bayes,'' in \textit{Proc. 2nd Int. Conf. Learn. Representations (ICLR)}, 2014.
+\bibitem{b2} I. J. Goodfellow, J. Pouget-Abadie, M. Mirza, B. Xu, D. Warde-Farley, S. Ozair, A. Courville, and Y. Bengio, ``Generative adversarial nets,'' in \textit{Advances in Neural Information Processing Systems (NIPS)}, vol. 27, 2014, pp. 2672--2680.
+\bibitem{b3} M. Heusel, H. Ramsauer, T. Unterthiner, B. Nessler, and S. Hochreiter, ``GANs trained by a two time-scale update rule converge to a local Nash equilibrium,'' in \textit{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 30, 2017.
+\bibitem{b4} A. Radford, L. Metz, and S. Chintala, ``Unsupervised representation learning with deep convolutional generative adversarial networks,'' in \textit{Proc. Int. Conf. Learn. Representations (ICLR)}, 2016.
+\end{thebibliography}
+
+\end{document}
