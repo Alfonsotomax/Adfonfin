@@ -1,0 +1,15 @@
+{
+  "epochs": 50,
+  "best_val_fid": 103.858,
+  "best_epoch": 49,
+  "mean_last5_val_fid": 108.7071,
+  "final_val_fid": 103.858,
+  "config": {
+    "lr": 0.0002,
+    "batch_size": 64,
+    "beta1": 0.5,
+    "beta2": 0.999,
+    "noise_dim": 100,
+    "seed": 0
+  }
+}
