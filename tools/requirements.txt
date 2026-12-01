@@ -1,0 +1,5 @@
+# install torch + torchvision for your GPU first (pytorch.org)
+pytorch-fid==0.3.0
+scipy<1.16
+pandas<3
+matplotlib
