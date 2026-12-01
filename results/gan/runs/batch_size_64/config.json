@@ -1,9 +1,0 @@
-{
-  "lr": 0.0002,
-  "batch_size": 64,
-  "beta1": 0.5,
-  "beta2": 0.999,
-  "noise_dim": 100,
-  "seed": 0,
-  "fid_samples": 5000
-}
