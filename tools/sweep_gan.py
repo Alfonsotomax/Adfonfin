@@ -11,7 +11,7 @@ run resumes from its last checkpoint, so it is safe to stop (Ctrl+C) and re-run.
 
 Extending a 50-epoch run to 200 continues the same run (constant LR, so this is the
 same as training 200 epochs from the start). It overwrites that run's done.json; the
-50-epoch numbers stay in log.csv and compare_gan.py reads them from there.
+50-epoch numbers stay in log.csv and compare_sweep.py reads them from there.
 """
 import argparse
 import json
@@ -122,7 +122,7 @@ def main():
 
     if failed:
         sys.exit(f"\nFailed runs: {failed}")
-    print("\nSweep finished. Compare with: python tools/compare_gan.py")
+    print("\nSweep finished. Compare with: python tools/compare_sweep.py")
 
 
 if __name__ == "__main__":

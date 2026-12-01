@@ -1,8 +1,9 @@
-"""Compare the GAN hyperparameter runs: FID-vs-epoch plots and a summary table.
+"""Compare the GAN or VAE hyperparameter runs: FID-vs-epoch plots and a summary table.
 
-    python tools/compare_gan.py                    # compare at 50 epochs (the screening budget)
-    python tools/compare_gan.py --epochs 200
-    python tools/compare_gan.py --reference-csv path/to/fid_history.csv   # old notebook baseline
+    python tools/compare_sweep.py                    # GAN, compare at 50 epochs (the screening budget)
+    python tools/compare_sweep.py --epochs 200
+    python tools/compare_sweep.py --reference-csv path/to/fid_history.csv   # old notebook baseline
+    python tools/compare_sweep.py --model vae --out-dir runs_vae
 
 Each run is scored on its first --epochs epochs only, so a run extended to 200
 epochs is still compared fairly at 50. Runs that have not reached --epochs yet
@@ -18,9 +19,25 @@ import numpy as np
 import pandas as pd
 
 REPO = Path(__file__).resolve().parent.parent
-BASELINE = {"lr": 2e-4, "batch_size": 128, "beta1": 0.5, "noise_dim": 100}
-HP_LABELS = {"lr": "Learning rate", "batch_size": "Batch size", "beta1": "Adam beta1",
-             "noise_dim": "Noise dimension"}
+MODELS = {
+    "gan": {"name": "GAN",
+            "baseline": {"lr": 2e-4, "batch_size": 128, "beta1": 0.5, "noise_dim": 100},
+            "labels": {"lr": "Learning rate", "batch_size": "Batch size", "beta1": "Adam beta1",
+                       "noise_dim": "Noise dimension"}},
+    "vae": {"name": "VAE",
+            "baseline": {"lr": 1e-3, "batch_size": 128, "latent_dim": 128, "kl_beta": 1.0, "flip": True},
+            "labels": {"lr": "Peak learning rate", "batch_size": "Batch size", "latent_dim": "Latent dimension",
+                       "kl_beta": "KL weight (beta)", "flip": "Horizontal-flip augmentation"}},
+}
+# set from --model in main()
+MODEL_NAME, BASELINE, HP_LABELS = "GAN", MODELS["gan"]["baseline"], MODELS["gan"]["labels"]
+
+
+def fv(v):
+    """Display a hyperparameter value: bools as on/off, numbers compactly."""
+    if isinstance(v, (bool, np.bool_)):
+        return "on" if v else "off"
+    return f"{v:g}"
 
 # Categorical slots 1-3 of the reference palette, in fixed order:
 # baseline, lower value, higher value.
@@ -88,7 +105,12 @@ def plot(runs, epochs, seed, reference, path):
 
     plt.rcParams.update({"font.size": 10, "axes.edgecolor": INK2, "axes.labelcolor": INK2,
                          "xtick.color": INK2, "ytick.color": INK2, "text.color": INK})
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8.5), sharex=True, sharey=True, facecolor=SURFACE)
+    ncols = 2 if len(BASELINE) <= 4 else 3
+    nrows = -(-len(BASELINE) // ncols)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(6 * ncols, 4.25 * nrows), sharex=True, sharey=True,
+                             facecolor=SURFACE, squeeze=False)
+    for ax in axes.flat[len(BASELINE):]:
+        ax.set_visible(False)
     base_runs = [r for r in runs if r["hp"] is None]
     main_base = next((r for r in base_runs if r["cfg"]["seed"] == seed), None)
 
@@ -112,13 +134,13 @@ def plot(runs, epochs, seed, reference, path):
         if main_base:
             lg = main_base["log"][main_base["log"]["epoch"] < epochs]
             ax.plot(lg["epoch"], lg["val_fid"], color=C_BASE, linewidth=2,
-                    label=f"baseline ({hp} = {BASELINE[hp]:g})")
+                    label=f"baseline ({hp} = {fv(BASELINE[hp])})")
 
         variants = sorted((r for r in runs if r["hp"] == hp), key=lambda r: r["value"])
         for r in variants:
             color = C_LOW if r["value"] < BASELINE[hp] else C_HIGH
             lg = r["log"][r["log"]["epoch"] < epochs]
-            ax.plot(lg["epoch"], lg["val_fid"], color=color, linewidth=2, label=f"{hp} = {r['value']:g}")
+            ax.plot(lg["epoch"], lg["val_fid"], color=color, linewidth=2, label=f"{hp} = {fv(r['value'])}")
             best = lg.loc[lg["val_fid"].idxmin()]
             ax.plot(best["epoch"], best["val_fid"], "o", markersize=8, color=color,
                     markeredgecolor=SURFACE, markeredgewidth=2, zorder=5)
@@ -133,14 +155,14 @@ def plot(runs, epochs, seed, reference, path):
 
     all_fids = np.concatenate([r["log"][r["log"]["epoch"] < epochs]["val_fid"].to_numpy() for r in runs])
     top = min(np.percentile(all_fids, 98) * 1.05, all_fids.max())  # keep early-epoch spikes from flattening the plot
-    for ax in axes.flat:
+    for i, ax in enumerate(axes.flat[:len(BASELINE)]):
         ax.set_ylim(max(0, all_fids.min() * 0.9), top)
         ax.set_xlim(-0.5, epochs - 0.5)
-    for ax in axes[1]:
         ax.set_xlabel("epoch")
-    for ax in axes[:, 0]:
-        ax.set_ylabel("val FID (lower is better)")
-    fig.suptitle(f"GAN one-factor-at-a-time sweep: val FID per epoch (first {epochs} epochs; dot = best)",
+        ax.xaxis.set_tick_params(labelbottom=True)
+        if i % ncols == 0:
+            ax.set_ylabel("val FID (lower is better)")
+    fig.suptitle(f"{MODEL_NAME} one-factor-at-a-time sweep: val FID per epoch (first {epochs} epochs; dot = best)",
                  x=0.01, ha="left", fontsize=13, color=INK)
     fig.tight_layout()
     fig.savefig(path, dpi=150, facecolor=SURFACE)
@@ -153,7 +175,7 @@ def to_markdown(df, noise, epochs):
     cols = [c for c in cols if c in df]
     head = ["Run", "Hyperparameter", "Value", "Seed", "Epochs", "Best val FID", "Best epoch",
             "Mean last 5", "Δ best vs baseline", "Δ last-5 vs baseline"][:len(cols)]
-    lines = [f"# GAN hyperparameter sweep: results at {epochs} epochs", "",
+    lines = [f"# {MODEL_NAME} hyperparameter sweep: results at {epochs} epochs", "",
              "Lower FID is better. Δ is the change from the seed-0 baseline (negative = better).", "",
              "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for _, r in df.iterrows():
@@ -161,7 +183,7 @@ def to_markdown(df, noise, epochs):
         for c in cols:
             v = r[c]
             if c == "value":
-                v = f"{v:g}" if v != "" else ""
+                v = fv(v) if not (isinstance(v, str) and v == "") else ""
             elif isinstance(v, float):
                 v = f"{v:+.2f}" if c.endswith("_vs_baseline") else f"{v:.2f}"
             if c == "epochs_run" and not r["complete"]:
@@ -180,11 +202,15 @@ def to_markdown(df, noise, epochs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", choices=sorted(MODELS), default="gan")
     ap.add_argument("--epochs", type=int, default=50, help="compare on the first N epochs of each run")
     ap.add_argument("--seed", type=int, default=0, help="seed of the main baseline run")
     ap.add_argument("--out-dir", default=str(REPO / "runs"))
     ap.add_argument("--reference-csv", help="notebook fid_history.csv (columns epoch,fid) to overlay")
     args = ap.parse_args()
+    global MODEL_NAME, BASELINE, HP_LABELS
+    m = MODELS[args.model]
+    MODEL_NAME, BASELINE, HP_LABELS = m["name"], m["baseline"], m["labels"]
 
     runs = load_runs(args.out_dir)
     if not runs:

@@ -71,7 +71,7 @@ Agreed approach (values not yet confirmed by Adam; ask before starting):
 - Benchmark (RTX 5060, batch 128): 21 s/epoch training + ~10 s FID; ~26 min per 50-epoch run,
   ~1h45 per 200 epochs; batch 64/256 about the same per epoch. Peak VRAM ~1 GB at batch 256.
 - Written and smoke-tested on synthetic data: `tools/train_gan.py`, `tools/sweep_gan.py`,
-  `tools/compare_gan.py`. In-memory FID matches pytorch-fid's PNG-folder route to ~0.003.
+  `tools/compare_sweep.py`. In-memory FID matches pytorch-fid's PNG-folder route to ~0.003.
 - Same-seed GPU runs are not bit-identical (cuDNN nondeterminism), so run baseline seed
   repeats (`--seed-repeats 2`) to measure noise.
 - FID samples are ROUNDED to uint8 (matches `VAE_training.ipynb`). `train_gan.ipynb` truncates,
