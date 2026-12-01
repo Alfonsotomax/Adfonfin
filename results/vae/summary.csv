@@ -1,0 +1,13 @@
+run,hyperparameter,value,seed,epochs_run,complete,best_val_fid,best_epoch,mean_last5_val_fid,final_val_fid,train_min,best_val_fid_vs_baseline,mean_last5_val_fid_vs_baseline
+baseline,(baseline),,0,50,True,204.591,48,205.243,205.208,4.128,0.0,0.0
+baseline_seed1,(baseline),,1,50,True,204.683,41,205.352,205.128,4.076,0.093,0.109
+baseline_seed2,(baseline),,2,50,True,201.723,49,202.545,201.723,4.083,-2.868,-2.698
+lr_5e-4,lr,0.0005,0,50,True,209.53,47,210.148,210.907,4.087,4.939,4.905
+lr_2e-3,lr,0.002,0,50,True,201.811,45,202.438,202.336,4.078,-2.78,-2.805
+batch_size_64,batch_size,64,0,50,True,201.802,39,202.408,201.81,4.93,-2.788,-2.835
+batch_size_256,batch_size,256,0,50,True,207.294,49,208.01,207.294,4.197,2.703,2.767
+latent_dim_64,latent_dim,64,0,50,True,224.277,32,224.769,224.366,4.118,19.687,19.526
+latent_dim_256,latent_dim,256,0,50,True,197.129,38,198.173,198.578,4.323,-7.462,-7.07
+kl_beta_0.5,kl_beta,0.5,0,50,True,209.712,44,211.227,210.309,4.075,5.121,5.984
+kl_beta_2.0,kl_beta,2.0,0,50,True,201.944,48,202.633,202.682,4.082,-2.647,-2.61
+flip_off,flip,False,0,50,True,201.972,36,203.107,202.783,4.052,-2.619,-2.136
