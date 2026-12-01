@@ -1,31 +1,6 @@
-"""Train the project's DCGAN locally with configurable hyperparameters.
-
-Reproduces notebook/train_gan.ipynb (same models, init, loss, optimizer, data
-scaling and per-epoch val FID), but reads the data from local files, takes the
-hyperparameters as arguments, logs every epoch to CSV and can resume.
+"""Train the DCGAN from notebook/train_gan.ipynb with configurable hyperparameters.
 
     python tools/train_gan.py --run-name baseline --epochs 50
-    python tools/train_gan.py --run-name lr_1e-4 --lr 1e-4 --epochs 50
-    python tools/train_gan.py --run-name baseline --epochs 200 --final-eval   # extends to 200
-
-Differences from the notebook (none of them change the training itself, only how it is
-scored and saved):
-  * FID is computed in memory. The notebook wrote PNGs and let pytorch-fid read
-    them back; PNG is lossless and pytorch-fid loads PNGs as uint8 / 255, so
-    feeding the uint8 tensors / 255 straight into the same Inception network gives
-    the same score without the disk I/O.
-  * The val reference statistics are computed once and cached, instead of every epoch.
-  * Only the best-val-FID and the latest checkpoints are kept (not one per epoch).
-  * The FID samples use their own seeded RNG, so evaluation never shifts the
-    training random stream and every run is scored on reproducible noise.
-  * Generated samples are ROUNDED to uint8 before FID, matching the VAE notebook. The
-    GAN notebook truncates, so FIDs here are not exactly comparable to its 85.87 / 72.24;
-    compare sweep runs against this script's own baseline run.
-  * Losses are logged as epoch means; the notebook printed the last batch only
-    (also logged here as loss_d_last / loss_g_last).
-
-Run output goes to <out-dir>/<run-name>/: config.json, log.csv, best.pt, last.pt,
-samples_epoch_XXX.png, done.json and (with --final-eval) final_fid.csv.
 """
 import argparse
 import csv
@@ -44,33 +19,28 @@ from torch.utils.data import DataLoader, TensorDataset
 
 REPO = Path(__file__).resolve().parent.parent
 
-# Hyperparameters that define a run. Resuming with different values is an error;
-# only --epochs may change (to extend a finished run).
 HPARAMS = ("lr", "batch_size", "beta1", "beta2", "noise_dim", "seed")
 
 LOG_FIELDS = ["epoch", "loss_d", "loss_g", "loss_d_last", "loss_g_last",
               "d_real", "d_fake", "val_fid", "epoch_time_s", "fid_time_s"]
 
 
-# ----------------------------------------------------------------------------- models
-# Identical to notebook/train_gan.ipynb.
-
 class Discriminator(nn.Module):
     def __init__(self):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Conv2d(3, 64, kernel_size=4, stride=2, padding=1),        # 64 -> 32, no BN
+            nn.Conv2d(3, 64, kernel_size=4, stride=2, padding=1),
             nn.LeakyReLU(0.2),
-            nn.Conv2d(64, 128, kernel_size=4, stride=2, padding=1),      # 32 -> 16
+            nn.Conv2d(64, 128, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(128),
             nn.LeakyReLU(0.2),
-            nn.Conv2d(128, 256, kernel_size=4, stride=2, padding=1),     # 16 -> 8
+            nn.Conv2d(128, 256, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(256),
             nn.LeakyReLU(0.2),
-            nn.Conv2d(256, 512, kernel_size=4, stride=2, padding=1),     # 8 -> 4
+            nn.Conv2d(256, 512, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(512),
             nn.LeakyReLU(0.2),
-            nn.Conv2d(512, 1, kernel_size=4, stride=1, padding=0),       # 4 -> 1 logit
+            nn.Conv2d(512, 1, kernel_size=4, stride=1, padding=0),
         )
 
     def forward(self, x):
@@ -81,19 +51,19 @@ class Generator(nn.Module):
     def __init__(self, latent_dim=100):
         super().__init__()
         self.net = nn.Sequential(
-            nn.ConvTranspose2d(latent_dim, 512, kernel_size=4, stride=1, padding=0),  # 1 -> 4
+            nn.ConvTranspose2d(latent_dim, 512, kernel_size=4, stride=1, padding=0),
             nn.BatchNorm2d(512),
             nn.ReLU(),
-            nn.ConvTranspose2d(512, 256, kernel_size=4, stride=2, padding=1),         # 4 -> 8
+            nn.ConvTranspose2d(512, 256, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(256),
             nn.ReLU(),
-            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),         # 8 -> 16
+            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(128),
             nn.ReLU(),
-            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),          # 16 -> 32
+            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(),
-            nn.ConvTranspose2d(64, 3, kernel_size=4, stride=2, padding=1),            # 32 -> 64
+            nn.ConvTranspose2d(64, 3, kernel_size=4, stride=2, padding=1),
             nn.Tanh(),
         )
 
@@ -109,11 +79,7 @@ def weights_init(m):
         nn.init.zeros_(m.bias)
 
 
-# ----------------------------------------------------------------------------- data
-
 def load_splits(data_dir):
-    """Return dict split -> uint8 tensor (N, 3, 64, 64), split by metadata.csv row,
-    exactly as the notebook does."""
     images = np.load(Path(data_dir) / "dogs64.npy")
     meta = pd.read_csv(Path(data_dir) / "metadata.csv")
     if len(meta) != len(images):
@@ -126,10 +92,7 @@ def load_splits(data_dir):
     return out
 
 
-# ----------------------------------------------------------------------------- FID
-
 class FID:
-    """pytorch-fid's metric (Inception-v3 pool3, 2048-d), computed on in-memory uint8 images."""
 
     def __init__(self, device, cache_dir, batch_size=50):
         from pytorch_fid.inception import InceptionV3
@@ -152,7 +115,6 @@ class FID:
         return np.mean(act, axis=0), np.cov(act, rowvar=False)
 
     def reference_stats(self, name, images_u8):
-        """Stats for a fixed image set, cached on disk keyed by name and content hash."""
         digest = hashlib.sha1(images_u8.numpy().tobytes()).hexdigest()[:12]
         path = self.cache_dir / f"{name}_{digest}.npz"
         if path.exists():
@@ -172,9 +134,6 @@ class FID:
 
 @torch.no_grad()
 def generate_u8(G, n, noise_dim, device, seed, batch_size):
-    """n samples as uint8 (n, 3, 64, 64) on the CPU: (x + 1) * 127.5, clamp, ROUND, cast.
-    Rounds like notebook/VAE_training.ipynb; the GAN notebook truncates (no .round()),
-    which darkens samples by ~0.5/255 on average."""
     was_training = G.training
     G.eval()
     gen = torch.Generator(device=device).manual_seed(seed)
@@ -192,8 +151,6 @@ def save_grid(G, path, noise_dim, device, seed):
     imgs = generate_u8(G, 64, noise_dim, device, seed, 64)
     save_image(imgs.float() / 255.0, path, nrow=8)
 
-
-# ----------------------------------------------------------------------------- helpers
 
 def seed_everything(seed):
     random.seed(seed)
@@ -222,8 +179,6 @@ def set_rng_state(state, loader_gen):
 
 
 def replace_with_retry(tmp, path, tries=20):
-    """os.replace, retried: on Windows it fails while another process (OneDrive sync,
-    a viewer reading log.csv, antivirus) has the target open."""
     for i in range(tries):
         try:
             os.replace(tmp, path)
@@ -249,7 +204,6 @@ def write_log(path, history):
     try:
         replace_with_retry(tmp, path)
     except PermissionError:
-        # the log is rebuilt from last.pt on the next write, so don't kill the run over it
         print(f"warning: could not update {path} (file locked); will retry next epoch", flush=True)
 
 
@@ -264,8 +218,6 @@ def summarize(history):
         "final_val_fid": fids[-1],
     }
 
-
-# ----------------------------------------------------------------------------- main
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -295,7 +247,6 @@ def main(argv=None):
     run_dir.mkdir(parents=True, exist_ok=True)
     config = {k: getattr(args, k) for k in HPARAMS}
 
-    # Refuse to mix hyperparameters inside one run directory.
     cfg_path = run_dir / "config.json"
     if cfg_path.exists():
         old = json.loads(cfg_path.read_text())
@@ -323,7 +274,6 @@ def main(argv=None):
 
     last_path, best_path = run_dir / "last.pt", run_dir / "best.pt"
     if last_path.exists():
-        # load on the CPU: RNG states must stay CPU ByteTensors; load_state_dict moves the rest
         ckpt = torch.load(last_path, map_location="cpu", weights_only=False)
         G.load_state_dict(ckpt["G"])
         D.load_state_dict(ckpt["D"])
@@ -333,7 +283,7 @@ def main(argv=None):
         history = ckpt["history"]
         start_epoch = ckpt["epoch"] + 1
         best_fid = min(h["val_fid"] for h in history)
-        write_log(run_dir / "log.csv", history)  # drop rows written after the last checkpoint
+        write_log(run_dir / "log.csv", history)
         print(f"Resuming after epoch {ckpt['epoch']} (best val FID so far {best_fid:.2f})")
 
     need_training = start_epoch < args.epochs
@@ -351,13 +301,12 @@ def main(argv=None):
         G.train()
         D.train()
         t0 = time.perf_counter()
-        sums = torch.zeros(4, device=device)  # loss_d, loss_g, D(real), D(fake)
+        sums = torch.zeros(4, device=device)
         n = 0
         for (real_u8,) in loader:
-            real = real_u8.to(device).float() / 127.5 - 1  # uint8 [0,255] -> [-1,1]
+            real = real_u8.to(device).float() / 127.5 - 1
             b = real.size(0)
 
-            # discriminator
             opt_d.zero_grad()
             real_logits = D(real)
             loss_real = criterion(real_logits, torch.ones(b, device=device))
@@ -369,7 +318,6 @@ def main(argv=None):
             loss_d.backward()
             opt_d.step()
 
-            # generator
             opt_g.zero_grad()
             loss_g = criterion(D(fake), torch.ones(b, device=device))
             loss_g.backward()
@@ -426,7 +374,7 @@ def main(argv=None):
         test_ref = fid.reference_stats("test", data["test"])
         samples = generate_u8(G, args.final_samples, args.noise_dim, device,
                               seed=args.seed * 100_003 + 99_991, batch_size=args.batch_size)
-        mu, sigma = fid.stats(samples)  # same 10k samples for both scores, as in the notebook
+        mu, sigma = fid.stats(samples)
         from pytorch_fid.fid_score import calculate_frechet_distance
         fid_tv = float(calculate_frechet_distance(mu, sigma, *trainval_ref))
         fid_test = float(calculate_frechet_distance(mu, sigma, *test_ref))

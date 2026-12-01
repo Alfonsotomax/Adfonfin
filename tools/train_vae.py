@@ -1,27 +1,6 @@
-"""Train the project's VAE locally with configurable hyperparameters.
-
-Reproduces notebook/VAE_training.ipynb (same encoder/decoder, loss, Adam, cosine LR
-schedule, KL warm-up, horizontal-flip augmentation, data scaling and rounded FID
-samples), but reads the data from local files, takes the hyperparameters as
-arguments, logs every epoch to CSV and can resume.
+"""Train the VAE from notebook/VAE_training.ipynb with configurable hyperparameters.
 
     python tools/train_vae.py --run-name baseline --epochs 50
-    python tools/train_vae.py --run-name kl_beta_2.0 --kl-beta 2.0 --epochs 50
-
-The cosine schedule spans --epochs, so a 50-epoch run is a compressed version of the
-notebook's 200-epoch schedule (same peak and floor, decayed 4x faster). Because the
-schedule depends on --epochs, a finished run can NOT be extended; train a winner
-again at 200 epochs under a new --run-name.
-
-Differences from the notebook (scoring and bookkeeping only):
-  * Val FID every epoch (the notebook did every 5) on 5,000 samples, computed in memory
-    with the same pytorch-fid Inception network, reference = val split (cached).
-  * FID samples use their own seeded RNG so evaluation never shifts training randomness.
-  * Losses are logged as per-batch means of the summed-per-image values, as the notebook.
-  * Seed default 0 (the notebook used torch.manual_seed(42) only for the FID cell).
-
-Run output goes to <out-dir>/<run-name>/: config.json, log.csv, best.pt, last.pt,
-samples_epoch_XXX.png, done.json and (with --final-eval) final_fid.csv.
 """
 import argparse
 import csv
@@ -41,24 +20,20 @@ from train_gan import (FID, atomic_save, load_splits, replace_with_retry, rng_st
 
 REPO = Path(__file__).resolve().parent.parent
 
-# Hyperparameters that define a run. Resuming with different values is an error.
 HPARAMS = ("lr", "lr_min", "batch_size", "latent_dim", "kl_beta", "kl_warmup", "flip", "epochs", "seed")
 
 LOG_FIELDS = ["epoch", "lr", "beta", "train_recon", "train_kl", "val_recon", "val_kl",
               "val_fid", "epoch_time_s", "fid_time_s"]
 
 
-# ----------------------------------------------------------------------------- model
-# Identical to notebook/VAE_training.ipynb.
-
 class Encoder(nn.Module):
     def __init__(self, latent_dim):
         super().__init__()
         self.convs = nn.Sequential(
-            nn.Conv2d(3, 32, 4, stride=2, padding=1), nn.BatchNorm2d(32), nn.LeakyReLU(0.2),     # 64 -> 32
-            nn.Conv2d(32, 64, 4, stride=2, padding=1), nn.BatchNorm2d(64), nn.LeakyReLU(0.2),    # 32 -> 16
-            nn.Conv2d(64, 128, 4, stride=2, padding=1), nn.BatchNorm2d(128), nn.LeakyReLU(0.2),  # 16 -> 8
-            nn.Conv2d(128, 256, 4, stride=2, padding=1), nn.BatchNorm2d(256), nn.LeakyReLU(0.2), # 8 -> 4
+            nn.Conv2d(3, 32, 4, stride=2, padding=1), nn.BatchNorm2d(32), nn.LeakyReLU(0.2),
+            nn.Conv2d(32, 64, 4, stride=2, padding=1), nn.BatchNorm2d(64), nn.LeakyReLU(0.2),
+            nn.Conv2d(64, 128, 4, stride=2, padding=1), nn.BatchNorm2d(128), nn.LeakyReLU(0.2),
+            nn.Conv2d(128, 256, 4, stride=2, padding=1), nn.BatchNorm2d(256), nn.LeakyReLU(0.2),
         )
         self.fc_logvar = nn.Linear(256 * 4 * 4, latent_dim)
         self.fc_mu = nn.Linear(256 * 4 * 4, latent_dim)
@@ -73,10 +48,10 @@ class Decoder(nn.Module):
         super().__init__()
         self.fc = nn.Linear(latent_dim, 256 * 4 * 4)
         self.deconvs = nn.Sequential(
-            nn.ConvTranspose2d(256, 128, 4, stride=2, padding=1), nn.BatchNorm2d(128), nn.ReLU(),  # 4 -> 8
-            nn.ConvTranspose2d(128, 64, 4, stride=2, padding=1), nn.BatchNorm2d(64), nn.ReLU(),    # 8 -> 16
-            nn.ConvTranspose2d(64, 32, 4, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(),     # 16 -> 32
-            nn.ConvTranspose2d(32, 3, 4, stride=2, padding=1), nn.Tanh(),                          # 32 -> 64
+            nn.ConvTranspose2d(256, 128, 4, stride=2, padding=1), nn.BatchNorm2d(128), nn.ReLU(),
+            nn.ConvTranspose2d(128, 64, 4, stride=2, padding=1), nn.BatchNorm2d(64), nn.ReLU(),
+            nn.ConvTranspose2d(64, 32, 4, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(),
+            nn.ConvTranspose2d(32, 3, 4, stride=2, padding=1), nn.Tanh(),
         )
 
     def forward(self, z):
@@ -105,7 +80,6 @@ def vae_loss(recon, x, mu, logvar, beta=1.0):
 
 @torch.no_grad()
 def generate_u8(model, n, device, seed, batch_size=500):
-    """n samples from z ~ N(0, I) as uint8 (n, 3, 64, 64) on the CPU, ROUNDED (as the notebook)."""
     was_training = model.training
     model.eval()
     gen = torch.Generator(device=device).manual_seed(seed)
@@ -140,8 +114,6 @@ def summarize(history):
     return {"epochs": len(history), "best_val_fid": best["val_fid"], "best_epoch": best["epoch"],
             "mean_last5_val_fid": float(np.mean(fids[-5:])), "final_val_fid": fids[-1]}
 
-
-# ----------------------------------------------------------------------------- main
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -239,7 +211,6 @@ def main(argv=None):
             sums += torch.stack([recon_loss.detach(), kl.detach()])
         train_recon, train_kl = (sums / len(train_loader)).tolist()
 
-        # validation losses at KL weight 1 so runs are comparable
         model.eval()
         vsums = torch.zeros(2, device=device)
         with torch.no_grad():

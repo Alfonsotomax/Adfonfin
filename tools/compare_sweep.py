@@ -1,15 +1,6 @@
-"""Compare the GAN or VAE hyperparameter runs: FID-vs-epoch plots and a summary table.
+"""Summary table and FID-per-epoch chart for a sweep.
 
-    python tools/compare_sweep.py                    # GAN, compare at 50 epochs (the screening budget)
-    python tools/compare_sweep.py --epochs 200
-    python tools/compare_sweep.py --reference-csv path/to/fid_history.csv   # old notebook baseline
-    python tools/compare_sweep.py --model vae --out-dir runs_vae
-
-Each run is scored on its first --epochs epochs only, so a run extended to 200
-epochs is still compared fairly at 50. Runs that have not reached --epochs yet
-are shown in the plots but marked incomplete in the table.
-
-Writes to runs/_compare/: summary.csv, summary.md, fid_curves.png.
+    python tools/compare_sweep.py --model gan --out-dir runs
 """
 import argparse
 import json
@@ -29,18 +20,14 @@ MODELS = {
             "labels": {"lr": "Peak learning rate", "batch_size": "Batch size", "latent_dim": "Latent dimension",
                        "kl_beta": "KL weight (beta)", "flip": "Horizontal-flip augmentation"}},
 }
-# set from --model in main()
 MODEL_NAME, BASELINE, HP_LABELS = "GAN", MODELS["gan"]["baseline"], MODELS["gan"]["labels"]
 
 
 def fv(v):
-    """Display a hyperparameter value: bools as on/off, numbers compactly."""
     if isinstance(v, (bool, np.bool_)):
         return "on" if v else "off"
     return f"{v:g}"
 
-# Categorical slots 1-3 of the reference palette, in fixed order:
-# baseline, lower value, higher value.
 C_BASE, C_LOW, C_HIGH = "#2a78d6", "#eb6834", "#1baf7a"
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
@@ -91,7 +78,6 @@ def build_table(runs, epochs, seed):
 
 
 def seed_noise(df):
-    """Spread of the baseline metrics across seeds, if repeats exist."""
     base = df[df["hyperparameter"] == "(baseline)"]
     if len(base) < 2:
         return None
@@ -154,7 +140,7 @@ def plot(runs, epochs, seed, reference, path):
         ax.legend(frameon=False, fontsize=9, loc="upper right", labelcolor=INK2)
 
     all_fids = np.concatenate([r["log"][r["log"]["epoch"] < epochs]["val_fid"].to_numpy() for r in runs])
-    top = min(np.percentile(all_fids, 98) * 1.05, all_fids.max())  # keep early-epoch spikes from flattening the plot
+    top = min(np.percentile(all_fids, 98) * 1.05, all_fids.max())
     for i, ax in enumerate(axes.flat[:len(BASELINE)]):
         ax.set_ylim(max(0, all_fids.min() * 0.9), top)
         ax.set_xlim(-0.5, epochs - 0.5)

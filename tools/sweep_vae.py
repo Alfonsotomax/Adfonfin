@@ -1,16 +1,6 @@
-"""Run the one-factor-at-a-time (OFAT) VAE hyperparameter sweep.
+"""VAE hyperparameter sweep: baseline plus one setting changed per run.
 
-Every config is the notebook's VAE with ONE hyperparameter changed. Runs go one after
-another through tools/train_vae.py; finished runs are skipped and an interrupted run
-resumes from its last checkpoint, so it is safe to stop (Ctrl+C) and re-run.
-
-    python tools/sweep_vae.py --list
-    python tools/sweep_vae.py --seed-repeats 2          # screening: every config, 50 epochs
-    python tools/sweep_vae.py --only lr_2e-3 kl_beta_0.5
-
-The cosine LR schedule spans --epochs, so screening runs use a compressed 50-epoch
-schedule. To confirm winners at full length, run them again under new names, e.g.
-    python tools/train_vae.py --run-name lr_2e-3_e200 --lr 2e-3 --epochs 200 --final-eval
+    python tools/sweep_vae.py --seed-repeats 2
 """
 import argparse
 import json

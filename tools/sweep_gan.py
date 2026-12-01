@@ -1,17 +1,6 @@
-"""Run the one-factor-at-a-time (OFAT) GAN hyperparameter sweep.
+"""GAN hyperparameter sweep: baseline plus one setting changed per run.
 
-Every config is the baseline with ONE hyperparameter changed. Runs go one after
-another through tools/train_gan.py; finished runs are skipped and an interrupted
-run resumes from its last checkpoint, so it is safe to stop (Ctrl+C) and re-run.
-
-    python tools/sweep_gan.py --list                  # show the plan and what is done
-    python tools/sweep_gan.py                         # screening: every config, 50 epochs
-    python tools/sweep_gan.py --only lr_4e-4 beta1_0.0
-    python tools/sweep_gan.py --only baseline lr_4e-4 --epochs 200 --final-eval   # extend the winners
-
-Extending a 50-epoch run to 200 continues the same run (constant LR, so this is the
-same as training 200 epochs from the start). It overwrites that run's done.json; the
-50-epoch numbers stay in log.csv and compare_sweep.py reads them from there.
+    python tools/sweep_gan.py --seed-repeats 2
 """
 import argparse
 import json
@@ -23,7 +12,6 @@ REPO = Path(__file__).resolve().parent.parent
 
 BASELINE = {"lr": 2e-4, "batch_size": 128, "beta1": 0.5, "noise_dim": 100}
 
-# hyperparameter -> values to test (the baseline value is the shared control run)
 GRID = {
     "lr": [1e-4, 4e-4],
     "batch_size": [64, 256],
@@ -33,26 +21,22 @@ GRID = {
 
 
 def fmt_value(v):
-    """1e-4 -> '1e-4', 0.0 -> '0.0', 0.9 -> '0.9', 64 -> '64'."""
     if isinstance(v, float) and 0 < v < 1e-2:
         return f"{v:.0e}".replace("e-0", "e-")
     return str(v)
 
 
 def plan(seed_repeats):
-    """List of (run_name, overrides) in the order they will run."""
     runs = [("baseline", {})]
     for hp, values in GRID.items():
         for v in values:
             runs.append((f"{hp}_{fmt_value(v)}", {hp: v}))
-    for i in range(1, seed_repeats + 1):  # extra baseline seeds to measure seed-to-seed noise
+    for i in range(1, seed_repeats + 1):
         runs.append((f"baseline_seed{i}", {"seed": i}))
     return runs
 
 
 def keep_awake():
-    """Ask Windows not to idle-sleep while this process runs (released when it exits).
-    Changes no power settings; closing the lid or choosing Sleep still sleeps."""
     if sys.platform == "win32":
         import ctypes
         ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
@@ -84,7 +68,6 @@ def main():
 
     runs = plan(args.seed_repeats)
     if args.only:
-        # --only may name extra baseline seeds (baseline_seed1..9) without --seed-repeats
         candidates = plan(max(args.seed_repeats, 9))
         unknown = set(args.only) - {name for name, _ in candidates}
         if unknown:
