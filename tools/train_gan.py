@@ -216,10 +216,23 @@ def set_rng_state(state, loader_gen):
     loader_gen.set_state(state["loader"])
 
 
+def replace_with_retry(tmp, path, tries=20):
+    """os.replace, retried: on Windows it fails while another process (OneDrive sync,
+    a viewer reading log.csv, antivirus) has the target open."""
+    for i in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.25 * (i + 1))
+
+
 def atomic_save(obj, path):
     tmp = Path(str(path) + ".tmp")
     torch.save(obj, tmp)
-    os.replace(tmp, path)
+    replace_with_retry(tmp, path)
 
 
 def write_log(path, history):
@@ -228,7 +241,11 @@ def write_log(path, history):
         w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
         w.writeheader()
         w.writerows(history)
-    os.replace(tmp, path)
+    try:
+        replace_with_retry(tmp, path)
+    except PermissionError:
+        # the log is rebuilt from last.pt on the next write, so don't kill the run over it
+        print(f"warning: could not update {path} (file locked); will retry next epoch", flush=True)
 
 
 def summarize(history):
