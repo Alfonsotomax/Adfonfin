@@ -1,0 +1,8 @@
+# dataset and training outputs (large; kept on the team Drive / local disk)
+data/processed/
+runs/
+*.pt
+*.npy
+
+__pycache__/
+.venv/

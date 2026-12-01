@@ -63,6 +63,19 @@ Agreed approach (values not yet confirmed by Adam; ask before starting):
 - Estimated time: ~4 h on the PC for 8 configs + baseline at 50 epochs; ~3 h if one config
   at a time also runs in Colab in parallel.
 
+## Status (2026-11-30, session on Adam's PC)
+- Values above confirmed by Adam: lr 1e-4/4e-4, batch 64/256, beta1 0.0/0.9, noise dim 64/128;
+  screen at 50 epochs, extend the 1-2 best to 200.
+- PC set up: Python 3.12, venv at `%USERPROFILE%\venvs\adfonfin` (outside OneDrive), PyTorch
+  2.11 cu128. See `tools/requirements.txt` for two pins (scipy<1.16, pandas<3) and why.
+- Benchmark (RTX 5060, batch 128): 21 s/epoch training + ~10 s FID; ~26 min per 50-epoch run,
+  ~1h45 per 200 epochs; batch 64/256 about the same per epoch. Peak VRAM ~1 GB at batch 256.
+- Written and smoke-tested on synthetic data: `tools/train_gan.py`, `tools/sweep_gan.py`,
+  `tools/compare_gan.py`. In-memory FID matches pytorch-fid's PNG-folder route to ~0.003.
+- Same-seed GPU runs are not bit-identical (cuDNN nondeterminism), so run baseline seed
+  repeats (`--seed-repeats 2`) to measure noise.
+- Not done yet: download data from Drive, run the sweep.
+
 ## Next steps
 1. Confirm hyperparameters/values and epoch budget with Adam.
 2. Write a local training script (e.g. `tools/train_gan.py`) that reproduces the notebook

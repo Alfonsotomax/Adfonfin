@@ -1,0 +1,10 @@
+# Local training (tools/*.py). Install PyTorch first, built for your GPU, e.g. for RTX 50-series:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# then:
+#   pip install -r tools/requirements.txt
+pytorch-fid==0.3.0
+scipy<1.16        # pytorch-fid 0.3.0 calls sqrtm(disp=...), which newer scipy removed
+pandas<3          # pandas 3.1.x DLLs are blocked by Windows Smart App Control; 2.3.x is fine
+matplotlib
+pillow
+psutil
