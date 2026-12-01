@@ -8,7 +8,8 @@ hyperparameters as arguments, logs every epoch to CSV and can resume.
     python tools/train_gan.py --run-name lr_1e-4 --lr 1e-4 --epochs 50
     python tools/train_gan.py --run-name baseline --epochs 200 --final-eval   # extends to 200
 
-Differences from the notebook (none of them change the training itself):
+Differences from the notebook (none of them change the training itself, only how it is
+scored and saved):
   * FID is computed in memory. The notebook wrote PNGs and let pytorch-fid read
     them back; PNG is lossless and pytorch-fid loads PNGs as uint8 / 255, so
     feeding the uint8 tensors / 255 straight into the same Inception network gives
@@ -17,6 +18,9 @@ Differences from the notebook (none of them change the training itself):
   * Only the best-val-FID and the latest checkpoints are kept (not one per epoch).
   * The FID samples use their own seeded RNG, so evaluation never shifts the
     training random stream and every run is scored on reproducible noise.
+  * Generated samples are ROUNDED to uint8 before FID, matching the VAE notebook. The
+    GAN notebook truncates, so FIDs here are not exactly comparable to its 85.87 / 72.24;
+    compare sweep runs against this script's own baseline run.
   * Losses are logged as epoch means; the notebook printed the last batch only
     (also logged here as loss_d_last / loss_g_last).
 
@@ -168,8 +172,9 @@ class FID:
 
 @torch.no_grad()
 def generate_u8(G, n, noise_dim, device, seed, batch_size):
-    """n samples as uint8 (n, 3, 64, 64) on the CPU. Same conversion as the notebook:
-    (x + 1) * 127.5, clamp, cast (truncates)."""
+    """n samples as uint8 (n, 3, 64, 64) on the CPU: (x + 1) * 127.5, clamp, ROUND, cast.
+    Rounds like notebook/VAE_training.ipynb; the GAN notebook truncates (no .round()),
+    which darkens samples by ~0.5/255 on average."""
     was_training = G.training
     G.eval()
     gen = torch.Generator(device=device).manual_seed(seed)
@@ -177,7 +182,7 @@ def generate_u8(G, n, noise_dim, device, seed, batch_size):
     for i in range(0, n, batch_size):
         b = min(batch_size, n - i)
         z = torch.randn(b, noise_dim, 1, 1, device=device, generator=gen)
-        out.append(((G(z) + 1) * 127.5).clamp(0, 255).to(torch.uint8).cpu())
+        out.append(((G(z) + 1) * 127.5).clamp(0, 255).round().to(torch.uint8).cpu())
     G.train(was_training)
     return torch.cat(out)
 

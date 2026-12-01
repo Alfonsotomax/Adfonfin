@@ -74,7 +74,12 @@ Agreed approach (values not yet confirmed by Adam; ask before starting):
   `tools/compare_gan.py`. In-memory FID matches pytorch-fid's PNG-folder route to ~0.003.
 - Same-seed GPU runs are not bit-identical (cuDNN nondeterminism), so run baseline seed
   repeats (`--seed-repeats 2`) to measure noise.
+- FID samples are ROUNDED to uint8 (matches `VAE_training.ipynb`). `train_gan.ipynb` truncates,
+  so the sweep's FIDs are compared against the sweep's own fresh baseline, not the old 85.87.
+  Adam flagged the GAN/VAE mismatch to the team for the final report numbers.
 - Not done yet: download data from Drive, run the sweep.
+- Later: VAE hyperparameter study (same OFAT approach; its cosine LR schedule means screening
+  runs should use a 50-epoch schedule and winners rerun fresh at 200).
 
 ## Next steps
 1. Confirm hyperparameters/values and epoch budget with Adam.
