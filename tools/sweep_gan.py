@@ -50,6 +50,15 @@ def plan(seed_repeats):
     return runs
 
 
+def keep_awake():
+    """Ask Windows not to idle-sleep while this process runs (released when it exits).
+    Changes no power settings; closing the lid or choosing Sleep still sleeps."""
+    if sys.platform == "win32":
+        import ctypes
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
+
 def status(run_dir, epochs):
     done = run_dir / "done.json"
     if done.exists() and json.loads(done.read_text())["epochs"] >= epochs:
@@ -91,6 +100,7 @@ def main():
         return
 
     extra = [a for a in args.train_args if a != "--"]
+    keep_awake()
     failed = []
     for name, over in runs:
         if status(out / name, args.epochs) == "done" and not args.final_eval:
